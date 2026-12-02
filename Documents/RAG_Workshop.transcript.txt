@@ -1,0 +1,5 @@
+[00:00] This is a prepared example transcript for the RAG workshop, not an automatically transcribed video.
+[00:15] The workshop uses nomic-embed-text for embeddings and llama3.2:3b for short answers.
+[00:40] The workshop review code is REVIEW-42.
+[01:05] A plain LLM answers without retrieved documents. A RAG system receives retrieved passages before answering.
+[01:30] Compare both systems on the same questions and inspect the evidence instead of assuming every answer is correct.

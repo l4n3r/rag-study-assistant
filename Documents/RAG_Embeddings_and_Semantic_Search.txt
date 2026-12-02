@@ -1,0 +1,118 @@
+EMBEDDINGS, SEMANTIC SEARCH, SIMILARITY SEARCH AND CHUNK RETRIEVAL IN RAG
+==========================================================================
+
+Document 2 of 3 | RAG knowledge base
+Focus: how text becomes vectors, how similarity is measured, how documents are split into chunks, and how the best chunks are found for a question.
+
+
+1. EMBEDDINGS
+=============
+
+An embedding is a vector (a list of numbers) that represents the meaning of a text. An embedding model, usually a Transformer-based neural network, reads a text and outputs a vector of fixed length, whatever the length of the text. Texts with similar meaning get vectors that are close together. "How do I reset my password?" and "I forgot my login credentials" share almost no words, but a good model places them close to each other.
+
+The vector length is called the dimensionality. Examples: all-MiniLM-L6-v2 has 384 dimensions, nomic-embed-text has 768, mxbai-embed-large has 1024, and OpenAI text-embedding-3-small has 1536 by default. The individual numbers have no human meaning; meaning is carried by the distances and angles between vectors. Models are trained with contrastive learning: related texts, such as a question and its answer, are pulled closer together, and unrelated texts are pushed apart.
+
+The embedding model is separate from the generative LLM. The embedding model produces vectors for searching, and the LLM writes the final answer. Embedding models are much smaller and faster.
+
+Two rules:
+- Use the same embedding model for documents and for questions. Different models create different vector spaces.
+- If you change the embedding model, re-embed the whole document collection.
+
+Some models need a prefix to tell them what kind of text they are encoding. For example, nomic-embed-text expects "search_document:" before passages and "search_query:" before questions, and E5 models use "passage:" and "query:". Check the model description, because a missing prefix can reduce quality.
+
+
+2. SEMANTIC SEARCH
+==================
+
+Semantic search compares meaning instead of words:
+1. Every chunk is embedded in advance.
+2. The question is embedded with the same model.
+3. The similarity between the question vector and each chunk vector is computed.
+4. The most similar chunks are returned.
+
+Example: the stored chunk "Employees may work remotely up to three days per week." is ranked first for the question "Can I work from home?" even though the wording differs. A classic keyword search would struggle here because it needs the same words in both texts.
+
+Semantic search has limits. It can handle negation poorly (a text saying "not allowed" can still look similar to a question about what is allowed), it can miss exact names and codes, and it depends on how well the model knows the domain and language of the documents.
+
+
+3. SIMILARITY MEASURES
+======================
+
+Similarity search needs a number that says how close two vectors are.
+
+Cosine similarity measures the angle between two vectors and ignores their length:
+
+  cos(A, B) = (A . B) / (||A|| x ||B||)
+
+It ranges from -1 to 1; higher means more similar. Cosine distance is 1 minus cosine similarity. It is the most common choice for text.
+
+Dot product: A . B = a1*b1 + a2*b2 + ... + an*bn. It considers both direction and length. For vectors normalised to length 1 it is identical to cosine similarity.
+
+Euclidean (L2) distance: d(A, B) = sqrt((a1-b1)^2 + ... + (an-bn)^2). Smaller means closer. For normalised vectors it gives the same ranking as cosine similarity.
+
+Worked example with A = [1, 2, 0] and B = [2, 1, 1]:
+  Dot product = (1x2) + (2x1) + (0x1) = 4
+  Length of A = sqrt(5) = 2.236, length of B = sqrt(6) = 2.449
+  Cosine similarity = 4 / (2.236 x 2.449) = 0.730, so cosine distance = 0.270
+  Euclidean distance = sqrt(1 + 1 + 1) = 1.732
+
+Real embeddings behave the same way, with hundreds of dimensions instead of three. Use the measure recommended for the embedding model; cosine is a safe default for text. Searching can be exact (compare with every vector) or approximate (use an index to skip most comparisons). Approximate search is much faster with a very small loss of accuracy.
+
+
+4. DOCUMENT CHUNKING
+====================
+
+Documents are split into chunks for three reasons. Embedding models have a maximum input length. One vector for a long document blends many topics and matches specific questions poorly. And the LLM can only read a limited amount of context, so only the most relevant passages should be sent.
+
+Chunk size is the maximum length of a chunk in characters or tokens. Chunk overlap is the text repeated between neighbouring chunks, typically 10 to 20 percent of the chunk size. Overlap prevents an idea from being cut in half at a boundary, but too much overlap creates redundant chunks and wastes storage.
+
+The trade-off: small chunks (about 200 to 300 tokens) are precise, because each covers one idea, but may lack the context needed to answer. Large chunks (1000 tokens or more) keep context but blur the embedding and use more prompt space. There is no universal best size. It depends on the documents and the questions, so test it with real questions.
+
+Common strategies:
+- Fixed-size: split every N characters or tokens. Simple, but may cut sentences in half.
+- Recursive splitting: try the largest natural separators first (paragraph breaks, then line breaks, then sentences, then words), so paragraphs stay together whenever possible.
+- Structure-aware: split by headings or sections and keep the heading with its content.
+- Semantic: place boundaries where the topic changes, found by comparing the embeddings of neighbouring sentences.
+- Parent-child: search with small chunks but give the LLM the larger section around the match.
+
+Practical advice: clean the text first (remove repeated headers and footers), read a sample of chunks to check that each makes sense alone, keep tables and lists together, and make sure chunks fit the embedding model's input limit.
+
+
+5. HOW CHUNKS ARE RETRIEVED
+===========================
+
+1. The user asks a question. In a chat, a follow-up such as "And what are its drawbacks?" is first rewritten as a standalone question.
+2. The question is embedded with the same model, including any required prefix.
+3. The system finds the stored vectors closest to the question vector.
+4. The k closest chunks are returned (top-k retrieval).
+5. Optional steps refine the list: score threshold, removal of near-duplicates, reranking.
+6. The chunk texts are inserted into the prompt as context for the LLM.
+
+Top-k. A small k (3 to 5) keeps the prompt focused. A larger k improves the chance of including the answer but adds noise and cost.
+
+Score threshold. A nearest-neighbour search always returns results, even when nothing is relevant. A threshold lets the system discard weak matches and reply that no relevant information was found. The right threshold depends on the model and the measure, so tune it on example questions.
+
+Maximal Marginal Relevance (MMR). Plain top-k can return several chunks that say almost the same thing, especially when chunks overlap. MMR picks results that are relevant to the question but different from the ones already chosen, which gives a broader and less repetitive set.
+
+Reranking. A reranker is a second model, often a cross-encoder, that reads the question and a candidate chunk together and scores relevance more accurately than vector comparison. A common pattern is to retrieve 20 to 50 candidates and rerank them down to the best 3 to 5. This improves precision but adds delay.
+
+Query transformation. The question is not always the best search text. The LLM can rewrite it more clearly, create several versions of it and combine the results (multi-query), split a complex question into sub-questions, or write a short hypothetical answer whose embedding is used for the search (HyDE), because an answer often resembles the target passage more than a short question does.
+
+Worked example (cosine distance, smaller is better). A user asks: "How do I measure how close two embeddings are?" The distances to four chunks are 0.18 for "Cosine similarity compares the angle between vectors", 0.41 for "A graph-based index speeds up search", 0.55 for "Chunk overlap prevents ideas being cut", and 0.83 for "The cafeteria menu changes weekly". With k = 2, the first two chunks are returned. With a threshold of 0.45, the same two pass and the others are discarded. The numbers are only illustrative, since real values depend on the model.
+
+
+6. COMMON PROBLEMS
+==================
+
+- The correct chunk is not retrieved: try a different chunk size, a better embedding model, a larger k with reranking, or check that any required prefix is used.
+- Chunks are on topic but do not contain the answer: increase overlap or add the neighbouring chunks.
+- The same information appears several times: reduce overlap, remove duplicate documents, or use MMR.
+- Irrelevant chunks for out-of-scope questions: apply a threshold, and tell the LLM to say when the answer is not in the context.
+- Results got worse after switching models: the old vectors were not regenerated.
+- Confusing scores: some systems return distances (smaller is better) and others similarities (larger is better). Scores from different models or measures cannot be compared.
+
+
+7. SUMMARY
+==========
+
+Embeddings turn text into vectors where similar meanings are close. Cosine similarity, dot product and Euclidean distance compare them. Documents are split into overlapping chunks and embedded. At question time the question is embedded with the same model and the top-k nearest chunks are retrieved, optionally improved with thresholds, MMR, reranking and query rewriting. These chunks become the context from which the LLM writes a grounded answer.
